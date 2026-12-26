@@ -206,38 +206,58 @@ function revisarCumpleanos() {
     console.error(`Cumpleaños hoy: ${cumples.map(c => c.name).join(', ')}`);
 }
 
+function fechaHoyIso() {
+    const hoy = new Date();
+    return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+}
+
 async function enviarProgramado(schedule) {
     try {
-        const target = getProximoDia(schedule.targetDay);
-        if (estaPausado(schedule, target)) {
-            console.error(`[${schedule.name}] Pausado el ${formatearFecha(target)}`);
-            return;
-        }
-        const grupo = getGrupoSemana(schedule);
-        const fecha = target.toLocaleDateString('es-ES', {
-            weekday: 'long', day: 'numeric', month: 'long'
-        });
-        const mensaje = schedule.messageTemplate
-            .replace('{fecha}', fecha)
-            .replace('{label}', grupo.label);
+        const overrideActivo = schedule.overrideDate === fechaHoyIso() && schedule.overrideMessage;
+        let mensaje;
+        let imagePath = null;
 
-        if (grupo.image) {
-            const imagePath = path.join(__dirname, grupo.image);
-            if (fs.existsSync(imagePath)) {
-                const img = fs.readFileSync(imagePath);
-                const ext = path.extname(imagePath).slice(1);
-                await sock.sendMessage(config.groupId, {
-                    image: img,
-                    caption: mensaje,
-                    mimetype: `image/${ext === 'jpg' ? 'jpeg' : ext}`
-                });
-            } else {
-                await sock.sendMessage(config.groupId, { text: mensaje });
+        if (overrideActivo) {
+            mensaje = schedule.overrideMessage;
+            if (schedule.overrideImage) imagePath = path.join(__dirname, schedule.overrideImage);
+        } else {
+            const target = getProximoDia(schedule.targetDay);
+            if (estaPausado(schedule, target)) {
+                console.error(`[${schedule.name}] Pausado el ${formatearFecha(target)}`);
+                return;
             }
+            const grupo = getGrupoSemana(schedule);
+            const fecha = target.toLocaleDateString('es-ES', {
+                weekday: 'long', day: 'numeric', month: 'long'
+            });
+            mensaje = schedule.messageTemplate
+                .replace('{fecha}', fecha)
+                .replace('{label}', grupo.label);
+
+            if (grupo.image) imagePath = path.join(__dirname, grupo.image);
+        }
+
+        if (imagePath && fs.existsSync(imagePath)) {
+            const img = fs.readFileSync(imagePath);
+            const ext = path.extname(imagePath).slice(1);
+            await sock.sendMessage(config.groupId, {
+                image: img,
+                caption: mensaje,
+                mimetype: `image/${ext === 'jpg' ? 'jpeg' : ext}`
+            });
         } else {
             await sock.sendMessage(config.groupId, { text: mensaje });
         }
-        console.error(`[${schedule.name}] Enviado: ${grupo.name}`);
+        console.error(`[${schedule.name}] Enviado: ${overrideActivo ? 'override' : mensaje.replace(/\n/g, ' ').substring(0, 60)}`);
+
+        if (overrideActivo) {
+            delete schedule.overrideDate;
+            delete schedule.overrideCron;
+            delete schedule.overrideMessage;
+            delete schedule.overrideImage;
+            guardarConfig();
+            console.error(`[${schedule.name}] Override consumido, vuelve al recordatorio normal`);
+        }
     } catch (err) {
         console.error(`[${schedule.name}] Error:`, err.message);
     }
@@ -250,11 +270,18 @@ function iniciarProgramador(schedule) {
         cronTasks[schedule.name].stop();
     }
     const hoy = new Date();
-    const hoyStr = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+    const hoyStr = fechaHoyIso();
+    const overrideHoy = schedule.overrideDate === hoyStr && schedule.overrideMessage;
     const cronExpr = schedule.cron;
-    console.error(`Programador: ${schedule.name} → ${cronExpr}`);
+    console.error(`Programador: ${schedule.name} → ${cronExpr}${overrideHoy ? ' (override hoy)' : ''}`);
 
-    cronTasks[schedule.name] = cron.schedule(cronExpr, () => enviarProgramado(schedule), { timezone: 'America/Caracas' });
+    cronTasks[schedule.name] = cron.schedule(cronExpr, () => {
+        if (overrideHoy) {
+            console.error(`[${schedule.name}] Cron normal omitido hoy por override`);
+            return;
+        }
+        enviarProgramado(schedule);
+    }, { timezone: 'America/Caracas' });
 
     if (schedule.overrideDate === hoyStr && schedule.overrideCron) {
         const parts = schedule.overrideCron.split(' ').map(Number);
