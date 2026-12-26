@@ -1,33 +1,57 @@
+function fechaIso(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
 function getProximoDia(targetDay) {
     const now = new Date();
     const dia = now.getDay();
-    const diff = ((targetDay - dia) + 7) % 7 || 7;
-    const target = new Date(now);
-    target.setDate(now.getDate() + diff);
-    target.setHours(0, 0, 0, 0);
+    const diff = ((targetDay - dia) + 7) % 7;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+}
+
+function estaPausado(schedule, date) {
+    return (schedule.skipDates || []).includes(fechaIso(date));
+}
+
+function getProximoEvento(schedule) {
+    let target = getProximoDia(schedule.targetDay);
+    for (let i = 0; i < 52 && estaPausado(schedule, target); i++) {
+        target = new Date(target.getFullYear(), target.getMonth(), target.getDate() + 7);
+    }
     return target;
 }
 
+function partesIso(iso) {
+    const [y, m, d] = String(iso).split('-').map(Number);
+    return { y, m, d };
+}
+
 function indiceGrupo(schedule, targetDate) {
-    const startDate = new Date(schedule.rotationStartDate);
-    const diffDays = Math.floor((targetDate - startDate) / (1000 * 60 * 60 * 24));
+    const start = partesIso(schedule.rotationStartDate);
+    const diffDays = (
+        Date.UTC(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate()) -
+        Date.UTC(start.y, start.m - 1, start.d)
+    ) / (1000 * 60 * 60 * 24);
     const n = schedule.groups.length;
     const weeks = Math.floor(diffDays / 7);
     return ((weeks % n) + n) % n;
 }
 
 function getGrupoSemana(schedule) {
-    const targetDate = getProximoDia(schedule.targetDay);
-    return schedule.groups[indiceGrupo(schedule, targetDate)];
+    return schedule.groups[indiceGrupo(schedule, getProximoEvento(schedule))];
 }
 
 function getGruposProximos(schedule, count = 4) {
-    const first = getProximoDia(schedule.targetDay);
+    let d = getProximoDia(schedule.targetDay);
     const result = [];
-    for (let i = 0; i < count; i++) {
-        const target = new Date(first);
-        target.setDate(first.getDate() + i * 7);
-        result.push({ date: target, group: schedule.groups[indiceGrupo(schedule, target)] });
+    for (let i = 0; i < 52 && result.length < count; i++) {
+        if (!estaPausado(schedule, d)) {
+            result.push({ date: d, group: schedule.groups[indiceGrupo(schedule, d)] });
+        }
+        d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7);
     }
     return result;
 }
@@ -43,4 +67,4 @@ function ajustarRotacion(schedule, semanas) {
     return schedule;
 }
 
-module.exports = { getGrupoSemana, getProximoDia, getGruposProximos, ajustarRotacion };
+module.exports = { getGrupoSemana, getProximoDia, getProximoEvento, getGruposProximos, ajustarRotacion, estaPausado };

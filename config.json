@@ -7,7 +7,8 @@
             "name": "Ministerios Viernes",
             "active": true,
             "cron": "0 15 * * 4",
-            "rotationStartDate": "2026-08-07",
+            "rotationStartDate": "2026-12-11",
+            "skipDates": ["2027-01-01"],
             "targetDay": 5,
             "messageTemplate": "🙏 *Recordatorio Semanal* 🙏\n\nRecuerda que este *viernes* ({fecha}) dirigen *{label}*\n\n¡Prepárate para ministrar! 🕊️",
             "groups": [

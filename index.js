@@ -1,3 +1,5 @@
+process.env.TZ = process.env.TZ || 'America/Caracas';
+
 const { makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, extractMessageContent } = require('@whiskeysockets/baileys');
 const { toDataURL } = require('qrcode');
 const cron = require('node-cron');
@@ -6,7 +8,7 @@ const fs = require('fs');
 const http = require('http');
 const config = require('./config.json');
 const birthdays = require('./birthdays.json');
-const { getGrupoSemana, getProximoDia, getGruposProximos, ajustarRotacion } = require('./rotation');
+const { getGrupoSemana, getProximoDia, getProximoEvento, getGruposProximos, ajustarRotacion, estaPausado } = require('./rotation');
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
@@ -105,7 +107,7 @@ async function startBot() {
                 if (s.active) iniciarProgramador(s);
             });
             if (birthdayTask) birthdayTask.stop();
-            birthdayTask = cron.schedule('0 7 * * *', () => revisarCumpleanos());
+            birthdayTask = cron.schedule('0 7 * * *', () => revisarCumpleanos(), { timezone: 'America/Caracas' });
             revisarCumpleanos();
             console.error('Revisión de cumpleaños activada (7:00 AM)');
         }
@@ -146,28 +148,28 @@ async function startBot() {
 
             if (!body || !config.comandosHabilitados) continue;
 
-            const lower = body.trim().toLowerCase();
-            const [cmd, ...argParts] = lower.split(/\s+/);
-            const arg = argParts.join(' ').trim();
+            const { cmd, arg } = parsearComando(body);
 
             try {
-                const destino = destinoComando(msg, cmd);
                 if (cmd === '!proximo') {
-                    await sock.sendMessage(destino, { text: textoProximos() });
+                    await responder(msg, cmd, textoProximos());
                 } else if (cmd === '!rotacion') {
-                    await sock.sendMessage(destino, { text: textoRotacion() });
+                    await responder(msg, cmd, textoRotacion());
                 } else if (cmd === '!atrasar' || cmd === '!saltar') {
-                    await sock.sendMessage(destino, { text: aplicarRotacion(cmd === '!atrasar' ? 1 : -1, arg) });
+                    await responder(msg, cmd, aplicarRotacion(cmd === '!atrasar' ? 1 : -1, arg));
                 } else if (cmd === '!ayuda') {
-                    await sock.sendMessage(destino, { text: textoAyuda() });
+                    await responder(msg, cmd, textoAyuda());
                 } else if (cmd === '!grupos') {
                     const groups = await sock.groupFetchAllParticipating();
                     let lista = '📋 *Grupos del bot*\n\n';
                     Object.entries(groups).forEach(([id, g]) => { lista += `▸ ${g.subject}\n  ID: ${id}\n\n`; });
-                    await sock.sendMessage(jid, { text: lista });
+                    await responder(msg, cmd, lista);
                 }
             } catch (e) {
                 console.error(`Error ${cmd}:`, e.message);
+                try {
+                    await sock.sendMessage(jid, { text: `No pude completar ${cmd}: ${e.message}` });
+                } catch (_) {}
             }
         }
     });
@@ -206,8 +208,12 @@ function revisarCumpleanos() {
 
 async function enviarProgramado(schedule) {
     try {
-        const grupo = getGrupoSemana(schedule);
         const target = getProximoDia(schedule.targetDay);
+        if (estaPausado(schedule, target)) {
+            console.error(`[${schedule.name}] Pausado el ${formatearFecha(target)}`);
+            return;
+        }
+        const grupo = getGrupoSemana(schedule);
         const fecha = target.toLocaleDateString('es-ES', {
             weekday: 'long', day: 'numeric', month: 'long'
         });
@@ -248,7 +254,7 @@ function iniciarProgramador(schedule) {
     const cronExpr = schedule.cron;
     console.error(`Programador: ${schedule.name} → ${cronExpr}`);
 
-    cronTasks[schedule.name] = cron.schedule(cronExpr, () => enviarProgramado(schedule));
+    cronTasks[schedule.name] = cron.schedule(cronExpr, () => enviarProgramado(schedule), { timezone: 'America/Caracas' });
 
     if (schedule.overrideDate === hoyStr && schedule.overrideCron) {
         const parts = schedule.overrideCron.split(' ').map(Number);
@@ -279,10 +285,10 @@ function buscarRotacion(arg) {
     const lista = rotables();
     if (!q) return null;
     if (q.includes('viernes') || q.includes('ministerio')) {
-        return lista.find(s => s.name === 'Ministerios Viernes') || null;
+        return lista.find(s => s.targetDay === 5) || lista.find(s => s.name === 'Ministerios Viernes') || null;
     }
     if (q.includes('domingo') || q.includes('crecimiento') || q.includes('grupo')) {
-        return lista.find(s => s.name === 'Grupos Crecimiento Domingo') || null;
+        return lista.find(s => s.targetDay === 0) || lista.find(s => s.name === 'Grupos Crecimiento Domingo') || null;
     }
     return lista.find(s => s.name.toLowerCase().includes(q)) || null;
 }
@@ -297,7 +303,7 @@ function textoProximos() {
     let r = '📅 *Próximos eventos*\n\n';
     config.schedules.filter(s => s.active).sort((a, b) => (a.targetDay || 7) - (b.targetDay || 7)).forEach(s => {
         const grupo = getGrupoSemana(s);
-        const target = getProximoDia(s.targetDay);
+        const target = getProximoEvento(s);
         r += `▸ *${DIAS[s.targetDay]}* (${formatearFecha(target)}): ${grupo.label}\n`;
     });
     return r;
@@ -347,10 +353,33 @@ function aplicarRotacion(semanas, arg) {
     ajustarRotacion(schedule, semanas);
     guardarConfig();
     const despues = getGrupoSemana(schedule);
-    const fecha = formatearFecha(getProximoDia(schedule.targetDay));
+    const fecha = formatearFecha(getProximoEvento(schedule));
     const accion = semanas > 0 ? 'Retrasada' : 'Saltada';
-    console.error(`[rotación] ${accion} ${schedule.name}: ${antes.name} → ${despues.name}`);
+    console.error(`[rotación] ${accion} ${schedule.name}: ${antes?.name} → ${despues?.name}`);
+    if (!antes || !despues) {
+        return `No pude calcular la rotación de *${schedule.name}*.`;
+    }
     return `✅ *${accion}* la rotación de *${schedule.name}*\n\nAntes: ${antes.name}\nAhora dirige el ${DIAS[schedule.targetDay]} (${fecha}): *${despues.name}*`;
+}
+
+function parsearComando(body) {
+    const lower = String(body || '')
+        .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
+        .trim()
+        .toLowerCase()
+        .replace(/^[¡!]+/, '!');
+    const [rawCmd, ...argParts] = lower.split(/\s+/);
+    const aliases = {
+        '!retrasar': '!atrasar',
+        retrasar: '!atrasar',
+        atrasar: '!atrasar',
+        saltar: '!saltar',
+        rotacion: '!rotacion',
+        proximo: '!proximo',
+        ayuda: '!ayuda',
+        grupos: '!grupos'
+    };
+    return { cmd: aliases[rawCmd] || rawCmd, arg: argParts.join(' ').trim() };
 }
 
 function extraerTexto(msg) {
@@ -363,13 +392,22 @@ function extraerTexto(msg) {
         '';
 }
 
-function destinoComando(msg, cmd) {
+async function responder(msg, cmd, text) {
     const jid = msg.key.remoteJid;
     const privado = cmd === '!rotacion' || cmd === '!atrasar' || cmd === '!saltar';
-    if (privado && jid && jid.endsWith('@g.us')) {
-        return msg.key.participant || jid;
+    const destino = (privado && jid && jid.endsWith('@g.us') && msg.key.participant)
+        ? msg.key.participant
+        : jid;
+    try {
+        await sock.sendMessage(destino, { text });
+    } catch (e) {
+        if (destino !== jid) {
+            console.error(`Fallo envío privado de ${cmd}, se responde en el chat: ${e.message}`);
+            await sock.sendMessage(jid, { text });
+            return;
+        }
+        throw e;
     }
-    return jid;
 }
 
 function servirPanelRotacion(res, url) {
@@ -382,8 +420,13 @@ function servirPanelRotacion(res, url) {
     const accion = url.searchParams.get('accion');
     const cual = url.searchParams.get('cual') || '';
     let aviso = '';
-    if (accion === 'atrasar' || accion === 'saltar') {
-        aviso = aplicarRotacion(accion === 'atrasar' ? 1 : -1, cual);
+    if (accion === 'atrasar' || accion === 'retrasar' || accion === 'saltar') {
+        try {
+            aviso = aplicarRotacion(accion === 'saltar' ? -1 : 1, cual);
+        } catch (e) {
+            aviso = `No pude atrasar la rotación: ${e.message}`;
+            console.error('Error panel rotación:', e.message);
+        }
     }
     const k = encodeURIComponent(config.adminKey);
     let cards = '';
