@@ -8,7 +8,7 @@ const fs = require('fs');
 const http = require('http');
 const config = require('./config.json');
 const birthdays = require('./birthdays.json');
-const { getGrupoSemana, getProximoDia, getProximoEvento, getGruposProximos, ajustarRotacion, estaPausado } = require('./rotation');
+const { getGrupoSemana, getProximoDia, getProximoEvento, getGruposProximos, getProximoMensual, ajustarRotacion, estaPausado } = require('./rotation');
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
@@ -17,6 +17,7 @@ const AUTH_DIR = path.join(__dirname, 'auth_info');
 let sock = null;
 let retryCount = 0;
 let reconnectTimer = null;
+let ultimoQr = null;
 const cronTasks = {};
 
 function limpiarAuth() {
@@ -53,10 +54,48 @@ function limpiarAuth() {
     if (fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true });
 });
 
+function autorizado(url) {
+    const key = url.searchParams.get('key') || '';
+    return !!config.adminKey && key === config.adminKey;
+}
+
+async function resetAuth() {
+    if (sock) {
+        try { await sock.logout(); } catch (e) { console.error('Logout previo:', e.message); }
+        try { sock.end(); } catch (_) {}
+    }
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    ultimoQr = null;
+    limpiarAuth();
+    startBot().catch(e => console.error('Error al reiniciar:', e.message));
+}
+
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/rotacion') {
         return servirPanelRotacion(res, url);
+    }
+    if (url.pathname === '/qr' || url.pathname === '/reset-auth') {
+        if (!autorizado(url)) {
+            res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('No autorizado');
+            return;
+        }
+        if (url.pathname === '/reset-auth') {
+            resetAuth().catch(e => console.error('Error reset-auth:', e.message));
+            res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Auth reiniciada, generando QR nuevo. Abre /qr?key=...');
+            return;
+        }
+        const img = ultimoQr
+            ? `<img src="${ultimoQr}" alt="QR de WhatsApp" style="width:280px">`
+            : '<p>Esperando QR… el bot está reconectando.</p>';
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>QR del bot</title></head><body style="font-family:sans-serif;background:#0b141a;color:#e9edef;text-align:center;padding:24px"><h1>QR de WhatsApp</h1>${img}<p>Escanea con la cuenta del bot · se actualiza automáticamente</p></body></html>`);
+        return;
     }
     res.writeHead(200);
     res.end('Bot running');
@@ -92,7 +131,8 @@ async function startBot() {
             try {
                 const now = new Date().toLocaleTimeString();
                 const dataUrl = await toDataURL(qr, { width: 200, margin: 1 });
-                console.error(`[${now}] QR NUEVO - copia y pega en navegador:`);
+                ultimoQr = dataUrl;
+                console.error(`[${now}] QR NUEVO - abre /qr?key=... o copia el data URL:`);
                 console.error(dataUrl);
             } catch (e) {
                 console.error('Error QR:', e);
@@ -220,6 +260,9 @@ async function enviarProgramado(schedule) {
         if (overrideActivo) {
             mensaje = schedule.overrideMessage;
             if (schedule.overrideImage) imagePath = path.join(__dirname, schedule.overrideImage);
+        } else if (schedule.monthlyDay) {
+            mensaje = schedule.messageTemplate;
+            if (schedule.image) imagePath = path.join(__dirname, schedule.image);
         } else {
             const target = getProximoDia(schedule.targetDay);
             if (estaPausado(schedule, target)) {
@@ -329,9 +372,10 @@ function aliasRotacion(schedule) {
 function textoProximos() {
     let r = '📅 *Próximos eventos*\n\n';
     config.schedules.filter(s => s.active).sort((a, b) => (a.targetDay || 7) - (b.targetDay || 7)).forEach(s => {
-        const grupo = getGrupoSemana(s);
-        const target = getProximoEvento(s);
-        r += `▸ *${DIAS[s.targetDay]}* (${formatearFecha(target)}): ${grupo.label}\n`;
+        const target = s.monthlyDay ? getProximoMensual(s.monthlyDay) : getProximoEvento(s);
+        const dia = s.monthlyDay ? `día ${s.monthlyDay} de cada mes` : DIAS[s.targetDay];
+        const detalle = s.monthlyDay ? s.name : getGrupoSemana(s).label;
+        r += `▸ *${dia}* (${formatearFecha(target)}): ${detalle}\n`;
     });
     return r;
 }

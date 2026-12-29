@@ -56,6 +56,24 @@ function getGruposProximos(schedule, count = 4) {
     return result;
 }
 
+function diasDelMes(y, m) {
+    return new Date(y, m + 1, 0).getDate();
+}
+
+function getProximoMensual(day, now = new Date()) {
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const hoy = new Date(y, m, now.getDate());
+    let target = new Date(y, m, Math.min(day, diasDelMes(y, m)));
+    if (target < hoy) {
+        const nextM = m + 1;
+        const nextY = y + Math.floor(nextM / 12);
+        const mm = nextM % 12;
+        target = new Date(nextY, mm, Math.min(day, diasDelMes(nextY, mm)));
+    }
+    return target;
+}
+
 function shiftIsoDate(iso, days) {
     const [y, m, d] = iso.split('-').map(Number);
     const dt = new Date(y, m - 1, d + days);
@@ -67,4 +85,4 @@ function ajustarRotacion(schedule, semanas) {
     return schedule;
 }
 
-module.exports = { getGrupoSemana, getProximoDia, getProximoEvento, getGruposProximos, ajustarRotacion, estaPausado };
+module.exports = { getGrupoSemana, getProximoDia, getProximoEvento, getGruposProximos, getProximoMensual, ajustarRotacion, estaPausado };

@@ -29,17 +29,13 @@
             "targetDay": 3,
             "messageTemplate": "🎓 *Recuerda que el miercoles estaremos en la Escuela de Formación de Liderazgo Y estaremos trabajando el libro de APOCALIPSIS* 🎓\n\nEste *miércoles* ({fecha}) a las *7:30 PM* — ¡Te esperamos! 🙌",
             "groups": [
-                { "name": "Escuela de Liderazgo", "image": "images/Escuela_Liderazgo.png", "label": "la Escuela de Formación de Liderazgo" }
+                { "name": "Escuela de Liderazgo", "image": "images/Escuela_Liderazgo.jpeg", "label": "la Escuela de Formación de Liderazgo" }
             ]
         },
         {
             "name": "Grupos Crecimiento Domingo",
             "active": true,
             "cron": "0 15 * * 6",
-            "overrideDate": "2026-12-26",
-            "overrideCron": "0 15 * * 6",
-            "overrideMessage": "RECUERDA QUE MAÑANA TENDREMOS NUESTRA CENA DE NAVIDAD",
-            "overrideImage": "images/Cena_Navidad.jpeg",
             "rotationStartDate": "2026-07-12",
             "targetDay": 0,
             "messageTemplate": "📖 *Grupo de Crecimiento* 📖\n\nEste *domingo* ({fecha}) dirige *{label}*\n\n¡Te esperamos! 🎉",
@@ -51,6 +47,15 @@
                 { "name": "Bien Social", "image": "images/Bien_Solcial.png", "label": "Bien Social" },
                 { "name": "Ezequiel de la Rosa", "image": "images/Ezequiel_Rosa.png", "label": "Ezequiel de la Rosa" }
             ]
+        },
+        {
+            "name": "Tesorería Local",
+            "active": true,
+            "cron": "0 15 25 * *",
+            "monthlyDay": 25,
+            "messageTemplate": "Bendiciones, familia. Tesorería Local les recuerda entregar sus diezmos y el compromiso de pago del banco.",
+            "image": "images/Tesoreria_Local.jpeg",
+            "groups": []
         }
     ]
 }
